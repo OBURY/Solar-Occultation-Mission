@@ -1,0 +1,868 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Solar Occultation Mission Geometry Visualizer</title>
+    <script src="https://cesium.com/downloads/cesiumjs/releases/1.133/Build/Cesium/Cesium.js"></script>
+    <link href="https://cesium.com/downloads/cesiumjs/releases/1.133/Build/Cesium/Widgets/widgets.css" rel="stylesheet">
+    <style>
+      .overlay {
+        position: absolute;
+        top: 8px;
+        left: 8px;
+        width: 310px;
+        background: rgba(0,0,0,0.65);
+        color: white;
+        padding: 10px;
+        border-radius: 6px;
+        font-family: sans-serif;
+        font-size: 12px;
+        z-index: 2;
+      }
+      .overlay button {
+        margin: 3px 2px;
+        padding: 5px 8px;
+        cursor: pointer;
+      }
+      .missionInput {
+        width: 78px;
+        margin: 2px 3px;
+      }
+      .value { font-weight: bold; }
+      html, body, #cesiumContainer {
+        width: 100%; height: 100%; margin: 0; padding: 0; overflow: hidden;
+      }
+    </style>
+  </head>
+
+  <body>
+    <div id="cesiumContainer"></div>
+
+    <div class="overlay">
+      <strong>Solar Occultation Mission Geometry Visualizer</strong><br><br>
+      Written by Ossyris Bury<br>
+      Course framework / starter code: Tejas Vinod<br><br>
+
+      <strong>Mission Inputs</strong><br>
+      Inclination:
+      <input id="inclinationInput" class="missionInput" type="number" min="0" max="180" step="0.1" value="51.6"> deg<br>
+      Spacecraft altitude:
+      <input id="altitudeInput" class="missionInput" type="number" min="100" max="2000" step="10" value="500"> km<br>
+      Occultation region top:
+      <input id="occultationTopInput" class="missionInput" type="number" min="1" max="1000" step="10" value="200"> km<br>
+      Ground station lat:
+      <input id="gsLatInput" class="missionInput" type="number" min="-90" max="90" step="0.1" placeholder="auto"> deg<br>
+      Ground station lon:
+      <input id="gsLonInput" class="missionInput" type="number" min="-180" max="180" step="0.1" placeholder="auto"> deg<br>
+      <button id="applyMissionInputs">Apply Mission Inputs</button>
+      <button id="resetScenario">Reset Scenario</button><br><br>
+
+      <strong>Observation</strong><br>
+      Status: <span id="status" class="value">Loading...</span><br>
+      Sun visible: <span id="sunVisible" class="value">--</span>%<br>
+      Tangent altitude: <span id="tangentAltitude" class="value">--</span> km<br>
+      Spacecraft altitude: <span id="satAltitude" class="value">--</span> km<br>
+      Orbital period: <span id="period" class="value">--</span> min<br>
+      Occultation entry: <span id="occEntry" class="value">--</span><br>
+      Occultation exit: <span id="occExit" class="value">--</span><br>
+      Minimum tangent altitude: <span id="minTangent" class="value">--</span> km<br>
+      Occultation duration: <span id="duration" class="value">0.0</span> s<br><br>
+
+      <strong>Communications</strong><br>
+      Ground station access: <span id="groundAccess" class="value">NO ACCESS</span><br>
+      Elevation: <span id="groundElevation" class="value">--</span> deg<br>
+      Slant range: <span id="groundRange" class="value">--</span> km<br>
+      Max bitrate: <span id="groundBitrate" class="value">--</span><br><br>
+
+      <strong>Camera Views</strong><br>
+      <button id="earthView">Earth / Occultation View</button>
+      <button id="satView">Spacecraft View</button>
+      <button id="sunView">Sun-Aligned View</button>
+      <div id="systemMessage" style="display:none; margin-top:6px; font-size:11px;"></div>
+    </div>
+
+
+    <script type="module">
+      // ===== PROJECT CREDIT =====
+      // Author: Ossyris Bury
+      // Course framework / starter-code contributor: Tejas Vinod
+      // Assignment 4 concepts reused: orbit propagation, Sun geometry + camera framing
+      // Assignment 5 concept reused: apparent Sun visibility
+      // Assignment 8 concepts reused: ground access, slant range + link budget
+
+      // ===== CESIUM SETUP =====
+      Cesium.Ion.defaultAccessToken = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJub25jZSI6IlR1Zm52cGxFeXhwZktRRGUiLCJqdGkiOiI3OGZiZDFjOC0wMTI1LTQwMDItYTUzZi0wZWM2OWZjY2YxYjEiLCJpZCI6NTAwMjk0LCJpc3MiOiJodHRwczovL2FwaS5jZXNpdW0uY29tIiwiYXVkIjoidW5kZWZpbmVkX2RlZmF1bHQiLCJpYXQiOjE3ODk3NTM3OTF9.4zdxm4w09I_PjSZymCC8gko-sdtQoRIBbVit8JFf9AU';
+
+      // default Cesium globe + aerial imagery
+      const viewer = new Cesium.Viewer("cesiumContainer", {
+        baseLayer: Cesium.ImageryLayer.fromWorldImagery({
+          style: Cesium.IonWorldImageryStyle.AERIAL
+        }),
+        baseLayerPicker: false,
+        shouldAnimate: true,
+        timeline: true,
+        animation: true,
+        navigationInstructionsInitiallyVisible: false
+      });
+
+      viewer.scene.globe.show = true; // keep Cesium Earth on
+      viewer.scene.globe.translucency.enabled = false; // opaque globe
+      viewer.scene.globe.enableLighting = false; // keep imagery visible on night side
+
+      // ===== CERTIFICATION + ERROR HANDLING =====
+      // time dynamic data - orbit, occultation + communications update with the clock
+      // geospatial analysis - tangent altitude, Sun visibility, elevation + slant range
+      // advanced cameras - orbit-plane setView, spacecraft POV + Sun-aligned lookAtTransform
+      // interactive UI - user can change orbit, atmosphere region + ground station
+
+      const reportedErrors = new Set();
+
+      function showSystemMessage(message, isError = false) {
+        const box = document.getElementById("systemMessage");
+        box.textContent = message;
+        box.style.display = "block";
+        box.style.color = isError ? "#ff8a80" : "#ffd27d";
+      }
+
+      function clearSystemMessage() {
+        const box = document.getElementById("systemMessage");
+        box.textContent = "";
+        box.style.display = "none";
+      }
+
+      // only report the same runtime error once so the UI/console do not spam
+      function reportRuntimeError(key, message, error) {
+        if (reportedErrors.has(key)) return;
+        reportedErrors.add(key);
+        console.error(message, error);
+        showSystemMessage(message, true);
+      }
+
+      // Cesium render-time safety net
+      viewer.scene.renderError.addEventListener((scene, error) => {
+        reportRuntimeError("render", "Cesium render error - check console and reload.", error);
+      });
+
+      // ===== CONSTANTS + ORBIT INPUTS =====
+      const mu = 398600.4418; // Earth mu, km^3/s^2
+      const AU_KM = 149597870.7; // 1 AU, km
+      const R_E_M = 6378137.0; // Earth radius, m
+      const R_SUN_M = 695700000.0; // Sun radius, m
+      const DEFAULT_ALTITUDE_KM = 500.0;
+      const DEFAULT_OCC_TOP_KM = 200.0;
+      const toRad = d => d * Math.PI / 180.0;
+
+      // ===== USER MISSION INPUTS =====
+      // query params keep Apply simple and avoid duplicate callbacks/entities
+      const missionParams = new URLSearchParams(window.location.search);
+
+      function clampNumber(value, min, max, fallback) {
+        return Number.isFinite(value) ? Math.min(Math.max(value, min), max) : fallback;
+      }
+
+      const requestedInclination = parseFloat(missionParams.get("inc"));
+      const requestedAltitudeKm = parseFloat(missionParams.get("alt"));
+      const requestedOccTopKm = parseFloat(missionParams.get("occ"));
+      const requestedGsLat = parseFloat(missionParams.get("lat"));
+      const requestedGsLon = parseFloat(missionParams.get("lon"));
+
+      const spacecraftAltitudeKm = clampNumber(requestedAltitudeKm, 100.0, 2000.0, DEFAULT_ALTITUDE_KM);
+      const occultationTopKm = clampNumber(requestedOccTopKm, 1.0, 1000.0, DEFAULT_OCC_TOP_KM);
+      const ATM_TOP_M = occultationTopKm * 1000.0;
+
+      // circular demo orbit, user controls altitude + inclination
+      const elements = {
+        a_km: R_E_M / 1000.0 + spacecraftAltitudeKm,
+        e: 0,
+        iDeg: clampNumber(requestedInclination, 0.0, 180.0, 51.6),
+        raanDeg: 0,
+        argpDeg: 0,
+        M0Deg: 0
+      };
+
+      document.getElementById("inclinationInput").value = elements.iDeg.toFixed(1);
+      document.getElementById("altitudeInput").value = spacecraftAltitudeKm.toFixed(0);
+      document.getElementById("occultationTopInput").value = occultationTopKm.toFixed(0);
+
+      // Apply reloads with new mission parameters
+      document.getElementById("applyMissionInputs").addEventListener("click", () => {
+        const inc = clampNumber(parseFloat(document.getElementById("inclinationInput").value), 0.0, 180.0, elements.iDeg);
+        const alt = clampNumber(parseFloat(document.getElementById("altitudeInput").value), 100.0, 2000.0, spacecraftAltitudeKm);
+        const occ = clampNumber(parseFloat(document.getElementById("occultationTopInput").value), 1.0, 1000.0, occultationTopKm);
+        const lat = parseFloat(document.getElementById("gsLatInput").value);
+        const lon = parseFloat(document.getElementById("gsLonInput").value);
+
+        if (!Number.isFinite(lat) || lat < -90.0 || lat > 90.0 || !Number.isFinite(lon) || lon < -180.0 || lon > 180.0) {
+          showSystemMessage("Ground station lat must be -90 to 90 and lon -180 to 180.", true);
+          return;
+        }
+
+        clearSystemMessage();
+        const params = new URLSearchParams();
+        params.set("inc", inc.toFixed(1));
+        params.set("alt", alt.toFixed(0));
+        params.set("occ", occ.toFixed(0));
+        params.set("lat", lat.toFixed(6));
+        params.set("lon", lon.toFixed(6));
+        window.location.search = params.toString();
+      });
+
+      // Goal 7 - return to the exact same scenario start for repeatable results
+      document.getElementById("resetScenario").addEventListener("click", () => {
+        clearSystemMessage();
+        window.location.href = window.location.pathname;
+      });
+
+      // ===== MISSION MODELS =====
+      // spacecraft model
+      const SATELLITE_MODEL = "https://raw.githubusercontent.com/Jerome-V13/Spacecraft_Dynamics_Capstone_Project_Simulation/main/satellite.glb";
+
+      // Kenney Space Kit dish, CC0 - used for ground station
+      const GROUND_MODEL = "https://raw.githubusercontent.com/euuuuuuan/voidclad-public/main/assets/vendor/kenney_space_kit/satelliteDish_detailed.glb";
+
+      // ===== SUN + ORBIT FUNCTIONS =====
+
+      // Assignment 4 - adapted Sun position, geocentric ECI km
+      function sunPositionEci(date) {
+        const jd = date.getTime() / 86400000.0 + 2440587.5;
+        const D = jd - 2451545.0;
+        const g = toRad((357.529 + 0.98560028 * D) % 360.0);
+        const q = toRad((280.459 + 0.98564736 * D) % 360.0);
+        const L = q + toRad(1.915) * Math.sin(g) + toRad(0.020) * Math.sin(2.0 * g);
+        const epsilon = toRad(23.439 - 0.00000036 * D);
+        const R_AU = 1.00014 - 0.01671 * Math.cos(g) - 0.00014 * Math.cos(2.0 * g);
+        const R_km = R_AU * AU_KM;
+        return {
+          x: R_km * Math.cos(L),
+          y: R_km * Math.cos(epsilon) * Math.sin(L),
+          z: R_km * Math.sin(epsilon) * Math.sin(L)
+        };
+      }
+
+      // Assignment 5 - adapted apparent Sun disk visibility
+      // returns 0 to 1, where 1 = full Sun and 0 = fully blocked
+      function sunFracVisible(satFixed, sunFixed) {
+        const earthVec = Cesium.Cartesian3.negate(satFixed, new Cesium.Cartesian3());
+        const sunVec = Cesium.Cartesian3.subtract(sunFixed, satFixed, new Cesium.Cartesian3());
+        const earthDist = Cesium.Cartesian3.magnitude(earthVec);
+        const sunDist = Cesium.Cartesian3.magnitude(sunVec);
+
+        const earthRadius = Math.asin(Math.min(1.0, R_E_M / earthDist));
+        const sunRadius = Math.asin(Math.min(1.0, R_SUN_M / sunDist));
+
+        const cosSepRaw = Cesium.Cartesian3.dot(earthVec, sunVec) / (earthDist * sunDist);
+        const separation = Math.acos(Math.max(-1.0, Math.min(1.0, cosSepRaw)));
+
+        // disks do not overlap
+        if (separation >= earthRadius + sunRadius) return 1.0;
+
+        // Earth fully covers Sun
+        if (earthRadius >= separation + sunRadius) return 0.0;
+
+        // Earth is fully inside the apparent Sun disk
+        if (sunRadius >= separation + earthRadius) {
+          const blocked = (earthRadius * earthRadius) / (sunRadius * sunRadius);
+          return Math.max(0.0, 1.0 - blocked);
+        }
+
+        // partial disk overlap = penumbra
+        const d = separation;
+        const r1 = earthRadius;
+        const r2 = sunRadius;
+        const x1 = (d*d + r1*r1 - r2*r2) / (2.0*d*r1);
+        const x2 = (d*d + r2*r2 - r1*r1) / (2.0*d*r2);
+
+        const part1 = r1*r1 * Math.acos(Math.max(-1.0, Math.min(1.0, x1)));
+        const part2 = r2*r2 * Math.acos(Math.max(-1.0, Math.min(1.0, x2)));
+        const root = Math.sqrt(Math.max(0.0,
+          (-d + r1 + r2) *
+          ( d + r1 - r2) *
+          ( d - r1 + r2) *
+          ( d + r1 + r2)
+        ));
+
+        const overlapArea = part1 + part2 - 0.5 * root;
+        const sunArea = Math.PI * r2 * r2;
+        return Math.max(0.0, Math.min(1.0, 1.0 - overlapArea / sunArea));
+      }
+
+      // Newton-Raphson Kepler solver
+      function solveKepler(M, e, tol=1e-12, itermax=100) {
+        let E = M;
+        let delta = 1;
+        let iternum = 0;
+        while (Math.abs(delta) > tol && iternum < itermax) {
+          delta = (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E));
+          E -= delta;
+          iternum++;
+        }
+        return E;
+      }
+
+      // Kepler elements -> ECI position, km
+      // Assignment 4 - adapted Keplerian orbit propagation
+      function keplerToEci(a, e, iDeg, raanDeg, argpDeg, M0Deg, epochDate, targetDate) {
+        const dt = (targetDate.getTime() - epochDate.getTime()) / 1000.0;
+        const n = Math.sqrt(mu / Math.pow(a, 3));
+        const M = toRad(M0Deg) + n * dt;
+        const Mnorm = ((M % (2.0 * Math.PI)) + 2.0 * Math.PI) % (2.0 * Math.PI);
+        const E = solveKepler(Mnorm, e);
+        const x_pf = a * (Math.cos(E) - e);
+        const y_pf = a * Math.sqrt(Math.max(0, 1 - e * e)) * Math.sin(E);
+        const i = toRad(iDeg);
+        const raan = toRad(raanDeg);
+        const argp = toRad(argpDeg);
+        const cosO = Math.cos(raan), sinO = Math.sin(raan);
+        const cosi = Math.cos(i), sini = Math.sin(i);
+        const cosw = Math.cos(argp), sinw = Math.sin(argp);
+        const R11 = cosO*cosw - sinO*sinw*cosi;
+        const R12 = -cosO*sinw - sinO*cosw*cosi;
+        const R21 = sinO*cosw + cosO*sinw*cosi;
+        const R22 = -sinO*sinw + cosO*cosw*cosi;
+        const R31 = sinw*sini;
+        const R32 = cosw*sini;
+        return {
+          x: R11*x_pf + R12*y_pf,
+          y: R21*x_pf + R22*y_pf,
+          z: R31*x_pf + R32*y_pf
+        };
+      }
+
+      // Assignment 4 - reused ECI -> ECEF rotation
+      function inertialToFixed(time, result) {
+        const matrix = Cesium.Transforms.computeIcrfToFixedMatrix(time, result) ??
+          Cesium.Transforms.computeTemeToPseudoFixed(time, result);
+
+        if (!Cesium.defined(matrix)) throw new Error("ECI to ECEF transform unavailable.");
+        return matrix;
+      }
+
+      // 200 km boundary handled numerically, Cesium globe stays visible
+
+      // ground station dish gets placed from the spacecraft ground track below
+
+      // Goal 7 - fixed epoch makes the same scenario reproducible every run
+      const epochDate = new Date("2026-12-08T20:00:00Z");
+
+      // ===== BUILD MISSION =====
+      // main setup - orbit + spacecraft + occultation geometry + cameras
+      (async function buildMission() {
+        try {
+          const period = 2 * Math.PI * Math.sqrt(Math.pow(elements.a_km, 3) / mu);
+        const startJD = Cesium.JulianDate.fromDate(epochDate);
+        const stopJD = Cesium.JulianDate.fromDate(new Date(epochDate.getTime() + period * 1000));
+
+        // Goal 7 - one fixed orbit gives repeatable entry/exit, duration + link results
+        document.getElementById("period").textContent = (period / 60.0).toFixed(2);
+
+        // Preload Earth orientation data
+        try {
+          await Cesium.Transforms.preloadIcrfFixed(new Cesium.TimeInterval({ start: startJD, stop: stopJD }));
+        } catch (err) {
+          console.warn("ICRF unavailable - using TEME fallback", err);
+          showSystemMessage("Earth orientation data unavailable - using TEME fallback.", false);
+        }
+
+        // sample 1 full orbit in ECI
+        const eciSamples = [];
+        const sampleCount = 720;
+        for (let idx = 0; idx <= sampleCount; idx++) {
+          const frac = idx / sampleCount;
+          const date = new Date(epochDate.getTime() + frac * period * 1000);
+          const r = keplerToEci(elements.a_km, elements.e, elements.iDeg, elements.raanDeg, elements.argpDeg, elements.M0Deg, epochDate, date);
+          eciSamples.push({
+            time: Cesium.JulianDate.fromDate(date),
+            eci: new Cesium.Cartesian3(r.x * 1000, r.y * 1000, r.z * 1000)
+          });
+        }
+
+        // animated inertial spacecraft position
+        const satPosProp = new Cesium.SampledPositionProperty(Cesium.ReferenceFrame.INERTIAL);
+        eciSamples.forEach(s => satPosProp.addSample(s.time, s.eci));
+        satPosProp.setInterpolationOptions({ interpolationDegree: 5 });
+
+        // ===== GROUND STATION + COMMUNICATIONS =====
+        // Assignment 8 inspired - elevation, range, access + link budget
+
+        // default station stays under the orbit so first load shows a useful pass
+        const stationTime = Cesium.JulianDate.addSeconds(startJD, period * 0.25, new Cesium.JulianDate());
+        const autoSatFixed = satPosProp.getValueInReferenceFrame(
+          stationTime,
+          Cesium.ReferenceFrame.FIXED,
+          new Cesium.Cartesian3()
+        );
+        const autoStationPosition = Cesium.Ellipsoid.WGS84.scaleToGeodeticSurface(autoSatFixed, new Cesium.Cartesian3());
+        const autoCartographic = Cesium.Cartographic.fromCartesian(autoStationPosition);
+        const autoLatDeg = Cesium.Math.toDegrees(autoCartographic.latitude);
+        const autoLonDeg = Cesium.Math.toDegrees(autoCartographic.longitude);
+
+        const stationLatDeg = clampNumber(requestedGsLat, -90.0, 90.0, autoLatDeg);
+        const stationLonDeg = clampNumber(requestedGsLon, -180.0, 180.0, autoLonDeg);
+        const stationPosition = Cesium.Cartesian3.fromDegrees(stationLonDeg, stationLatDeg, 0.0);
+
+        document.getElementById("gsLatInput").value = stationLatDeg.toFixed(6);
+        document.getElementById("gsLonInput").value = stationLonDeg.toFixed(6);
+
+        // orient dish to local surface
+        const stationOrientation = Cesium.Transforms.headingPitchRollQuaternion(
+          stationPosition,
+          new Cesium.HeadingPitchRoll(0, 0, 0)
+        );
+
+        const groundStation = viewer.entities.add({
+          name: "Ground Station Dish",
+          position: stationPosition,
+          orientation: stationOrientation,
+          model: {
+            uri: GROUND_MODEL,
+            minimumPixelSize: 55,
+            maximumScale: 250
+          }
+        });
+
+        const ELEV_MASK_DEG = 10.0; // Assignment 8 elevation mask
+
+        // simple communications settings from Assignment 8 defaults
+        const TX_W = 50.0;
+        const TX_GAIN_DB = 10.0;
+        const RX_GAIN_DB = 15.0;
+        const FREQ_HZ = 2.4e9;
+        const N0_J = 1.0e-20;
+        const BW_HZ = 1.0e6;
+
+        function dbToCoeff(db) {
+          return Math.pow(10.0, db / 10.0);
+        }
+
+        // Assignment 8 - adapted Shannon max bitrate
+        function computeMaxBitrate(rangeKm) {
+          if (!Number.isFinite(rangeKm) || rangeKm <= 0.0) return 0.0;
+
+          const C_LIGHT = 2.99792458e8;
+          const wavelength = C_LIGHT / FREQ_HZ;
+          const rangeM = rangeKm * 1000.0;
+          const lineLoss = dbToCoeff(-1.0);
+          const atmosphericLoss = dbToCoeff(0.0);
+          const pathLoss = Math.pow(wavelength / (4.0 * Math.PI * rangeM), 2.0);
+
+          const carrier = TX_W * dbToCoeff(TX_GAIN_DB) * lineLoss * pathLoss * atmosphericLoss * dbToCoeff(RX_GAIN_DB);
+          const noise = N0_J * BW_HZ;
+          return BW_HZ * Math.log2(1.0 + carrier / noise);
+        }
+
+        function formatBitrate(bps) {
+          if (!Number.isFinite(bps) || bps <= 0.0) return "--";
+          if (bps >= 1.0e6) return (bps / 1.0e6).toFixed(2) + " Mbps";
+          if (bps >= 1.0e3) return (bps / 1.0e3).toFixed(2) + " kbps";
+          return bps.toFixed(0) + " bps";
+        }
+
+        // station access from elevation above local horizon
+        function getGroundStationAccess(time) {
+          const satFixed = satPosProp.getValueInReferenceFrame(
+            time,
+            Cesium.ReferenceFrame.FIXED,
+            new Cesium.Cartesian3()
+          );
+          if (!Cesium.defined(satFixed)) return undefined;
+
+          const rangeVec = Cesium.Cartesian3.subtract(satFixed, stationPosition, new Cesium.Cartesian3());
+          const rangeKm = Cesium.Cartesian3.magnitude(rangeVec) / 1000.0;
+          if (!Number.isFinite(rangeKm) || rangeKm <= 0.0) return undefined;
+          const rangeDir = Cesium.Cartesian3.normalize(rangeVec, new Cesium.Cartesian3());
+          const stationNormal = Cesium.Ellipsoid.WGS84.geodeticSurfaceNormal(stationPosition, new Cesium.Cartesian3());
+
+          const sinElevation = Cesium.Cartesian3.dot(rangeDir, stationNormal);
+          const elevationDeg = Math.asin(Math.max(-1.0, Math.min(1.0, sinElevation))) * 180.0 / Math.PI;
+          const hasAccess = elevationDeg >= ELEV_MASK_DEG;
+          const bitrate = hasAccess ? computeMaxBitrate(rangeKm) : 0.0;
+
+          return { satFixed, hasAccess, elevationDeg, rangeKm, bitrate };
+        }
+
+        // station -> spacecraft arrow only during usable access
+        const groundLinkEntity = viewer.entities.add({
+          name: "Ground Station Link",
+          polyline: {
+            positions: new Cesium.CallbackProperty(time => {
+              const access = getGroundStationAccess(time);
+              if (!access || !access.hasAccess) return [];
+              return [stationPosition, access.satFixed];
+            }, false),
+            width: 5,
+            material: new Cesium.PolylineArrowMaterialProperty(Cesium.Color.LIME),
+            arcType: Cesium.ArcType.NONE
+          }
+        });
+
+        // full orbit trajectory
+        const R_scratch = new Cesium.Matrix3();
+        const orbitEntity = viewer.entities.add({
+          name: "Orbit Trajectory",
+          polyline: {
+            positions: new Cesium.CallbackProperty(time => {
+              const R = inertialToFixed(time, R_scratch);
+              return eciSamples.map(s => Cesium.Matrix3.multiplyByVector(R, s.eci, new Cesium.Cartesian3()));
+            }, false),
+            width: 2,
+            material: Cesium.Color.CYAN.withAlpha(0.7),
+            arcType: Cesium.ArcType.NONE
+          }
+        });
+
+        // model 1 - spacecraft
+        const satelliteEntity = viewer.entities.add({
+          name: "Solar Occultation Spacecraft",
+          position: satPosProp,
+          model: {
+            uri: SATELLITE_MODEL,
+            minimumPixelSize: 48,
+            maximumScale: 300
+          },
+          path: {
+            show: true,
+            leadTime: 0,
+            trailTime: period / 10,
+            width: 3,
+            material: Cesium.Color.YELLOW
+          },
+          label: {
+            text: "Spacecraft",
+            font: "16px sans-serif",
+            fillColor: Cesium.Color.WHITE,
+            showBackground: true,
+            pixelOffset: new Cesium.Cartesian2(0, -30)
+          }
+        });
+
+        // ===== OCCULTATION GEOMETRY =====
+
+        // tangent point + altitude + occultation status
+        function getOccultationGeometry(time) {
+          const satFixed = satPosProp.getValue(time, new Cesium.Cartesian3());
+          if (!Cesium.defined(satFixed)) return undefined;
+
+          const satDistance = Cesium.Cartesian3.magnitude(satFixed);
+          if (!Number.isFinite(satDistance) || satDistance <= 0.0) return undefined;
+
+          const date = Cesium.JulianDate.toDate(time);
+          const sun = sunPositionEci(date);
+          const sunEci = new Cesium.Cartesian3(sun.x * 1000.0, sun.y * 1000.0, sun.z * 1000.0);
+          const R = inertialToFixed(time, new Cesium.Matrix3());
+          const sunFixed = Cesium.Matrix3.multiplyByVector(R, sunEci, new Cesium.Cartesian3());
+
+          // LOS unit vector, spacecraft -> Sun
+          const sunDir = Cesium.Cartesian3.subtract(sunFixed, satFixed, new Cesium.Cartesian3());
+          const sunRange = Cesium.Cartesian3.magnitude(sunDir);
+          if (!Number.isFinite(sunRange) || sunRange <= 0.0) return undefined;
+          Cesium.Cartesian3.normalize(sunDir, sunDir);
+
+          // closest point on forward LOS to Earth center = tangent point
+          const lambda = Math.max(0, -Cesium.Cartesian3.dot(satFixed, sunDir));
+          const tangentOffset = Cesium.Cartesian3.multiplyByScalar(sunDir, lambda, new Cesium.Cartesian3());
+          const tangentPoint = Cesium.Cartesian3.add(satFixed, tangentOffset, new Cesium.Cartesian3());
+          const tangentAltitudeM = Cesium.Cartesian3.magnitude(tangentPoint) - R_E_M;
+          const satAltitudeM = Cesium.Cartesian3.magnitude(satFixed) - R_E_M;
+          const sunVisibleFrac = sunFracVisible(satFixed, sunFixed);
+
+          // status colors used by arrow + tangent point + overlay
+          let status = "CLEAR";
+          let color = Cesium.Color.LIME;
+          if (tangentAltitudeM < 0) {
+            status = "EARTH BLOCKED";
+            color = Cesium.Color.RED;
+          } else if (tangentAltitudeM <= ATM_TOP_M) {
+            status = "ATMOSPHERIC OCCULTATION";
+            color = Cesium.Color.ORANGE;
+          }
+
+          return { satFixed, sunFixed, sunDir, tangentPoint, tangentAltitudeM, satAltitudeM, sunVisibleFrac, status, color };
+        }
+
+        // Sun arrow changes every frame
+        // color = clear / atmospheric occultation / Earth blocked
+        const sunVectorEntity = viewer.entities.add({
+          name: "Spacecraft to Sun Vector",
+          polyline: {
+            positions: new Cesium.CallbackProperty(time => {
+              const g = getOccultationGeometry(time);
+              if (!g) return [];
+              const arrowVector = Cesium.Cartesian3.multiplyByScalar(g.sunDir, 5.0 * R_E_M, new Cesium.Cartesian3());
+              const arrowEnd = Cesium.Cartesian3.add(g.satFixed, arrowVector, new Cesium.Cartesian3());
+              return [g.satFixed, arrowEnd];
+            }, false),
+            width: 10,
+            material: new Cesium.PolylineArrowMaterialProperty(new Cesium.CallbackProperty(time => {
+              const g = getOccultationGeometry(time);
+              return g ? g.color : Cesium.Color.WHITE;
+            }, false)),
+            arcType: Cesium.ArcType.NONE
+          }
+        });
+
+        // tangent point marker + live altitude label
+        const tangentEntity = viewer.entities.add({
+          name: "Tangent Point",
+          position: new Cesium.CallbackProperty(time => {
+            const g = getOccultationGeometry(time);
+            return g ? g.tangentPoint : undefined;
+          }, false),
+          point: {
+            pixelSize: 12,
+            color: new Cesium.CallbackProperty(time => {
+              const g = getOccultationGeometry(time);
+              return g ? g.color : Cesium.Color.WHITE;
+            }, false),
+            outlineColor: Cesium.Color.BLACK,
+            outlineWidth: 2
+          },
+          label: {
+            text: new Cesium.CallbackProperty(time => {
+              const g = getOccultationGeometry(time);
+              return g ? `Tangent Point\n${(g.tangentAltitudeM / 1000.0).toFixed(1)} km` : "Tangent Point";
+            }, false),
+            font: "15px sans-serif",
+            fillColor: Cesium.Color.WHITE,
+            showBackground: true,
+            pixelOffset: new Cesium.Cartesian2(0, -25)
+          }
+        });
+
+        // ===== CLOCK + RESULTS =====
+        // slow playback so color changes are easy to see
+        viewer.clock.startTime = startJD.clone();
+        viewer.clock.stopTime = stopJD.clone();
+        viewer.clock.currentTime = startJD.clone();
+        viewer.clock.clockRange = Cesium.ClockRange.LOOP_STOP;
+        viewer.clock.multiplier = period / 50.0; // 1 orbit = ~50 real sec
+        viewer.timeline.zoomTo(startJD, stopJD);
+
+        // ===== OCCULTATION RESULTS =====
+        // track each pass through the selected 0-200 km atmosphere region
+        let previousStatus = "";
+        let previousClockTime = undefined;
+        let occultationStart = undefined;
+        let currentMinTangentM = undefined;
+        let lastOccultationDuration = 0.0;
+
+        function formatUtcTime(time) {
+          if (!time) return "--";
+          return Cesium.JulianDate.toDate(time).toISOString().substring(11, 19) + " UTC";
+        }
+
+        function resetOccultationResults() {
+          previousStatus = "";
+          occultationStart = undefined;
+          currentMinTangentM = undefined;
+          lastOccultationDuration = 0.0;
+          document.getElementById("occEntry").textContent = "--";
+          document.getElementById("occExit").textContent = "--";
+          document.getElementById("minTangent").textContent = "--";
+          document.getElementById("duration").textContent = "0.0";
+        }
+
+        viewer.clock.onTick.addEventListener(clock => {
+          try {
+            const g = getOccultationGeometry(clock.currentTime);
+            if (!g) return;
+
+            // clock looped or user scrubbed backward
+            if (previousClockTime && Cesium.JulianDate.secondsDifference(clock.currentTime, previousClockTime) < 0) {
+              resetOccultationResults();
+            }
+            previousClockTime = Cesium.JulianDate.clone(clock.currentTime);
+
+            document.getElementById("status").textContent = g.status;
+            document.getElementById("status").style.color = g.color.toCssColorString();
+            document.getElementById("sunVisible").textContent = (g.sunVisibleFrac * 100.0).toFixed(1);
+            document.getElementById("tangentAltitude").textContent = (g.tangentAltitudeM / 1000.0).toFixed(1);
+            document.getElementById("satAltitude").textContent = (g.satAltitudeM / 1000.0).toFixed(1);
+
+            const access = getGroundStationAccess(clock.currentTime);
+            if (access) {
+              const accessText = document.getElementById("groundAccess");
+              accessText.textContent = access.hasAccess ? "ACCESS" : "NO ACCESS";
+              accessText.style.color = access.hasAccess ? Cesium.Color.LIME.toCssColorString() : Cesium.Color.LIGHTGRAY.toCssColorString();
+              document.getElementById("groundElevation").textContent = access.elevationDeg.toFixed(1);
+              document.getElementById("groundRange").textContent = access.rangeKm.toFixed(1);
+              document.getElementById("groundBitrate").textContent = access.hasAccess ? formatBitrate(access.bitrate) : "--";
+            }
+
+            const inAtmosphere = g.status === "ATMOSPHERIC OCCULTATION";
+            const wasInAtmosphere = previousStatus === "ATMOSPHERIC OCCULTATION";
+
+            // entering selected atmosphere region
+            if (inAtmosphere && !wasInAtmosphere) {
+              occultationStart = Cesium.JulianDate.clone(clock.currentTime);
+              currentMinTangentM = g.tangentAltitudeM;
+              document.getElementById("occEntry").textContent = formatUtcTime(occultationStart);
+              document.getElementById("occExit").textContent = "--";
+            }
+
+            // update minimum tangent altitude during this event
+            if (inAtmosphere && occultationStart) {
+              currentMinTangentM = currentMinTangentM === undefined
+                ? g.tangentAltitudeM
+                : Math.min(currentMinTangentM, g.tangentAltitudeM);
+
+              const duration = Math.abs(Cesium.JulianDate.secondsDifference(clock.currentTime, occultationStart));
+              document.getElementById("duration").textContent = duration.toFixed(1);
+              document.getElementById("minTangent").textContent = (currentMinTangentM / 1000.0).toFixed(1);
+            }
+
+            // leaving selected atmosphere region
+            if (!inAtmosphere && wasInAtmosphere && occultationStart) {
+              const exitTime = Cesium.JulianDate.clone(clock.currentTime);
+              lastOccultationDuration = Math.abs(Cesium.JulianDate.secondsDifference(exitTime, occultationStart));
+              document.getElementById("occExit").textContent = formatUtcTime(exitTime);
+              document.getElementById("duration").textContent = lastOccultationDuration.toFixed(1);
+              document.getElementById("minTangent").textContent = (currentMinTangentM / 1000.0).toFixed(1);
+              occultationStart = undefined;
+              currentMinTangentM = undefined;
+            }
+
+            previousStatus = g.status;
+          } catch (err) {
+            reportRuntimeError("analysis", "Mission analysis update error - check console.", err);
+          }
+        });
+
+        // ===== CAMERA FUNCTIONS =====
+
+        // reused GSE / Sun-aligned camera frame
+        function getGseTransform(time) {
+          const date = Cesium.JulianDate.toDate(time);
+          const sun = sunPositionEci(date);
+          const sunEci = new Cesium.Cartesian3(sun.x * 1000.0, sun.y * 1000.0, sun.z * 1000.0);
+          const R = inertialToFixed(time, new Cesium.Matrix3());
+          const sunFixed = Cesium.Matrix3.multiplyByVector(R, sunEci, new Cesium.Cartesian3());
+          const xAxis = Cesium.Cartesian3.normalize(sunFixed, new Cesium.Cartesian3());
+          const epsilon = toRad(23.439 - 0.00000036 * (date.getTime() / 86400000.0 + 2440587.5 - 2451545.0));
+          const northEci = new Cesium.Cartesian3(0, -Math.sin(epsilon), Math.cos(epsilon));
+          const northFixed = Cesium.Matrix3.multiplyByVector(R, northEci, new Cesium.Cartesian3());
+          const yAxis = Cesium.Cartesian3.normalize(Cesium.Cartesian3.cross(northFixed, xAxis, new Cesium.Cartesian3()), new Cesium.Cartesian3());
+          const zAxis = Cesium.Cartesian3.normalize(Cesium.Cartesian3.cross(xAxis, yAxis, new Cesium.Cartesian3()), new Cesium.Cartesian3());
+          const rotation = Cesium.Matrix3.fromColumnMajorArray([
+            xAxis.x, xAxis.y, xAxis.z,
+            yAxis.x, yAxis.y, yAxis.z,
+            zAxis.x, zAxis.y, zAxis.z
+          ]);
+          return Cesium.Matrix4.fromRotationTranslation(rotation, Cesium.Cartesian3.ZERO);
+        }
+
+        // camera modes: orbit / spacecraft POV / Sun-aligned
+        let cameraMode = "orbit";
+        let gseTransform = getGseTransform(viewer.clock.currentTime);
+        const sunCameraOffset = new Cesium.Cartesian3(-8.0 * R_E_M, 0, 1.5 * R_E_M);
+
+        // orbit plane normal for face-on camera
+        const orbitNormalEci = Cesium.Cartesian3.cross(eciSamples[0].eci, eciSamples[Math.floor(sampleCount / 4)].eci, new Cesium.Cartesian3());
+        Cesium.Cartesian3.normalize(orbitNormalEci, orbitNormalEci);
+
+        // midterm camera setup - face-on Earth / occultation view
+        // stays perpendicular to the orbital plane as the simulation runs
+        function updateOrbitPlaneView(time) {
+          const R = inertialToFixed(time, new Cesium.Matrix3());
+          const orbitNormalFixed = Cesium.Matrix3.multiplyByVector(R, orbitNormalEci, new Cesium.Cartesian3());
+          const orbitUpFixed = Cesium.Matrix3.multiplyByVector(R, eciSamples[0].eci, new Cesium.Cartesian3());
+
+          Cesium.Cartesian3.normalize(orbitNormalFixed, orbitNormalFixed);
+          Cesium.Cartesian3.normalize(orbitUpFixed, orbitUpFixed);
+
+          const cameraDistance = 4.5 * (R_E_M + spacecraftAltitudeKm * 1000.0);
+          const destination = Cesium.Cartesian3.multiplyByScalar(orbitNormalFixed, cameraDistance, new Cesium.Cartesian3());
+          const direction = Cesium.Cartesian3.negate(orbitNormalFixed, new Cesium.Cartesian3());
+
+          viewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
+          viewer.camera.setView({
+            destination,
+            orientation: {
+              direction,
+              up: orbitUpFixed
+            }
+          });
+        }
+
+        // camera method 2 - setView for spacecraft POV toward Sun
+        function updateSpacecraftSunView(time) {
+          const g = getOccultationGeometry(time);
+          if (!g) return;
+          const radialUp = Cesium.Cartesian3.normalize(g.satFixed, new Cesium.Cartesian3());
+          const right = Cesium.Cartesian3.normalize(Cesium.Cartesian3.cross(g.sunDir, radialUp, new Cesium.Cartesian3()), new Cesium.Cartesian3());
+          const cameraUp = Cesium.Cartesian3.normalize(Cesium.Cartesian3.cross(right, g.sunDir, new Cesium.Cartesian3()), new Cesium.Cartesian3());
+          const backOffset = Cesium.Cartesian3.multiplyByScalar(g.sunDir, -2000.0, new Cesium.Cartesian3());
+          const upOffset = Cesium.Cartesian3.multiplyByScalar(cameraUp, 500.0, new Cesium.Cartesian3());
+          const destination = Cesium.Cartesian3.add(g.satFixed, backOffset, new Cesium.Cartesian3());
+          Cesium.Cartesian3.add(destination, upOffset, destination);
+          viewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
+          viewer.camera.setView({ destination, orientation: { direction: g.sunDir, up: cameraUp } });
+        }
+
+        // midterm behavior - keep active camera mode updated while sim runs
+        viewer.scene.postUpdate.addEventListener((scene, time) => {
+          try {
+            if (cameraMode === "orbit") {
+              updateOrbitPlaneView(time);
+            }
+
+            if (cameraMode === "spacecraft") {
+              updateSpacecraftSunView(time);
+            }
+
+            if (cameraMode === "sun") {
+              const currentOffset = Cesium.Cartesian3.clone(viewer.camera.position);
+              gseTransform = getGseTransform(time);
+              viewer.camera.lookAtTransform(gseTransform, currentOffset);
+            }
+          } catch (err) {
+            reportRuntimeError("cameraUpdate", "Dynamic camera update error - returning to Earth view.", err);
+            cameraMode = "orbit";
+            updateOrbitPlaneView(time);
+          }
+        });
+
+        function runCameraAction(name, action) {
+          try {
+            clearSystemMessage();
+            action();
+          } catch (err) {
+            reportRuntimeError("camera-" + name, name + " camera could not be loaded.", err);
+          }
+        }
+
+        // camera button 1 - midterm orbit-plane view
+        document.getElementById("earthView").addEventListener("click", () => {
+          runCameraAction("Earth / Occultation", () => {
+            cameraMode = "orbit";
+            updateOrbitPlaneView(viewer.clock.currentTime);
+          });
+        });
+
+        // camera button 2 - setView
+        document.getElementById("satView").addEventListener("click", () => {
+          runCameraAction("Spacecraft", () => {
+            cameraMode = "spacecraft";
+            updateSpacecraftSunView(viewer.clock.currentTime);
+          });
+        });
+
+        // camera button 3 - dynamic lookAtTransform, slight shift follows Sun frame
+        document.getElementById("sunView").addEventListener("click", () => {
+          runCameraAction("Sun-Aligned", () => {
+            cameraMode = "sun";
+            gseTransform = getGseTransform(viewer.clock.currentTime);
+            viewer.camera.lookAtTransform(gseTransform, sunCameraOffset);
+          });
+        });
+
+          // start in Earth / occultation view
+          updateOrbitPlaneView(viewer.clock.currentTime);
+        } catch (err) {
+          console.error("Mission setup failed", err);
+          showSystemMessage("Mission setup failed - check Cesium token, model URLs, and console.", true);
+        }
+      })();
+    </script>
+  </body>
+</html>
