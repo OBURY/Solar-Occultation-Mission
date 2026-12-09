@@ -16,7 +16,7 @@ NASA's SAGE III instrument on the International Space Station demonstrates the r
 
 ## Demonstration
 
-![Solar Occultation Mission Analysis Demo](assets/SolarOccultationDemo.gif)
+![Solar Occultation Mission Analysis Demo](SolarOccultationDemo.gif)
 
 The animation demonstrates the time-dependent spacecraft orbit, changing solar-occultation geometry, mission-status updates, and the available camera perspectives.
 
