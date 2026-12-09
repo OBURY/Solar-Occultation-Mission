@@ -14,6 +14,12 @@ Solar occultation measurements depend on a very specific geometry between a spac
 
 NASA's SAGE III instrument on the International Space Station demonstrates the real mission relevance of this type of geometry. SAGE III uses solar and lunar occultation by observing light that passes through Earth's atmosphere during rise and set events to measure gases and aerosols. This project does not model SAGE III directly; it uses the same general occultation geometry as a mission-analysis demonstration.
 
+## Demonstration
+
+![Solar Occultation Mission Analysis Demo](assets/SolarOccultationDemo.gif)
+
+The animation demonstrates the time-dependent spacecraft orbit, changing solar-occultation geometry, mission-status updates, and the available camera perspectives.
+
 ## Project Narrative
 
 ### Overview
@@ -236,11 +242,12 @@ Validates mission inputs, handles transform fallbacks, guards invalid geometry, 
 
 The final submission should include:
 
-- `final-part-1.html` — the completed CesiumJS application.
+- `index.html` — the completed CesiumJS application and GitHub Pages entry file.
 - `README.md` — this project documentation.
-- screenshots of the three camera views.
-- a short GIF or video showing the changing occultation state and a ground-station access event.
-- any additional source/credit notes required by the project repository.
+- `assets/SolarOccultationDemo.gif` — animated project demonstration.
+- `assets/Occultation View.png` — Earth / occultation camera view.
+- `assets/Spacecraft View.png` — spacecraft camera view.
+- `assets/Sun Tangent.png` — Sun/tangent geometry view.
 
 ### Running the Application Locally
 
@@ -255,12 +262,12 @@ python -m http.server 8000
 Then open:
 
 ```text
-http://localhost:8000/final-part-1.html
+http://localhost:8000/
 ```
 
 Press `Ctrl + C` in the terminal to stop the server.
 
-A valid Cesium ion access token must be entered in the HTML file before running the application.
+A valid Cesium ion access token must be entered in `index.html` before running the application.
 
 ### Controls
 
@@ -275,8 +282,8 @@ A valid Cesium ion access token must be entered in the HTML file before running 
 
 For the certification submission, the project should be published in a public GitHub repository and hosted with GitHub Pages.
 
-**Repository:** Add public GitHub repository URL before submission.  
-**Live Demo:** Add GitHub Pages URL before submission.
+**Repository:** https://github.com/OBURY/Solar-Occultation-Mission  
+**Live Demo:** https://obury.github.io/Solar-Occultation-Mission/
 
 ### Credits and Attribution
 
